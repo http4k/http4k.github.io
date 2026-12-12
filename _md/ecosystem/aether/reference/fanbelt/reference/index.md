@@ -1,0 +1,53 @@
+# Fanbelt: Overview
+
+
+Fanbelt's concepts, and the one rule that shapes every call. Each concept has a page of its own: what to call, with what, and the gotcha that bites. The [tutorial](/tutorial/building_with_fanbelt/part1/) teaches the concepts in order; the [how-to guides](/howto/) show common patterns. The snippets come from a **box office**: each theatre is a tenant, fans watch a show's seat map, and they reserve seats. Each page shows the parts it uses.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant O as Operation
+    participant Bus
+    participant R as Region
+    B->>O: an action POSTs: scope.execute(operation)
+    O->>O: domain writes, returns Changes.of(states)
+    O->>Bus: commit, then publish "topic changed"
+    Note over Bus: on every node
+    Bus->>R: re-render
+    R-->>B: SSE patch
+```
+
+## Concepts
+
+| You write | What it is | Library type |
+|---|---|---|
+| [Values](/ecosystem/aether/reference/fanbelt/data/#values-and-rows) | A value type for every domain string or id | values4k `StringValue`/`UUIDValue` |
+| [Rows](/ecosystem/aether/reference/fanbelt/data/#values-and-rows) | Data classes stored as JSON documents, keyed by `id` | `Identified<ID>` |
+| [Tables object](/ecosystem/aether/reference/fanbelt/data/#tables) | Typed handles to the app's tables | `Tables`, `Table<ID, T>`, `TableName` |
+| [Domain class](/ecosystem/aether/reference/fanbelt/data/#the-domain-class) | The app's logic over its stored data, built per transaction | — |
+| [Feature](/ecosystem/aether/reference/fanbelt/features/) | **States** (named, keyed reads), **operations**, **rules** and [**jobs**](/ecosystem/aether/reference/fanbelt/jobs/) | `Feature`, `State`, `Operation`, `Job` |
+| [Regions](/ecosystem/aether/reference/fanbelt/pages/#regions) | Live parts of a page: an id, a key, a state and a view | `Region` |
+| [Pages](/ecosystem/aether/reference/fanbelt/pages/#pages) | A route serving HTML plus one SSE stream for its regions | `Page` |
+| [Routes](/ecosystem/aether/reference/fanbelt/pages/#routes) | POST routes binding signals or the request to an operation | `workspace.execute(operation, actor, input)` |
+| [Tenancy](/ecosystem/aether/reference/fanbelt/tenancy/) | How tenants are created, deleted and listed | `Tenancy`, `PlainTenancy`, `workspace.directory` |
+| [`App`](/ecosystem/aether/reference/fanbelt/running/) | The function that wires everything and returns a `Node` | `AppRuntime`, `AppInfra`, `Node` |
+
+## The shape of the API
+
+Every call follows one rule, so a call you haven't seen can be guessed.
+
+- **Things are declared or constructed.** A feature declares its states, rules, operations, presences, visits and jobs (`val reserve by operation(fan) { … }`), named after their properties. The web's parts are constructed: `Region(…)`, `Layout(…)`, `Viewing(…)`, `Page(workspace, layout, viewing)`, `Workspace(…)`.
+- **Actions are `context.verb(thing, …)`.** The context says where it runs, and the thing is the first argument:
+
+| Context | Where | Verbs |
+|---|---|---|
+| `ctx` | a derived state's or rule's block | `read` |
+| `scope` | a job, a visit, `onConnect` | `read`, `execute`, `join`, `carry`, `open` |
+| `workspace` | a route, for a person or a machine such as a webhook: returns an `HttpHandler` | `read` (a rule), `execute` (an operation), `carry` (a presence) |
+| `workspace` | inside a route that creates or lists tenants | `create`, `delete` (a tenancy's creation or deletion), `directory` (across every tenant) |
+| `tenant` | a test | `read`, `execute`, `given`, `join`, `carry`, `open` |
+
+- **The actor comes before the key,** in calls, declarations and lambdas alike: `scope.join(watching, fan, show)`, `presence(Members, Keys)`, `rule { ctx, actor, key -> }`, a region's view `{ model, actor, key -> }`.
+- **Every form exists wherever one does:** with and without a key, and with and without an actor. Leave out what you don't have: `scope.read(shows)`, `workspace.read(boxOffice.fan, asFan) { fan -> }`.
+- **Lambdas are handed values, never the request.** A binding works the actor and key out from the request; the lambda gets them.
+

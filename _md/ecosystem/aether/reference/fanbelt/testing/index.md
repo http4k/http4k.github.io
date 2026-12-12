@@ -1,0 +1,86 @@
+# Fanbelt: Testing
+
+
+The [tutorial](/tutorial/building_with_fanbelt/part5/) builds one contract and runs it three ways. This page is the API.
+
+## Contracts
+
+Write scenarios once as a contract, against a driver interface of verbs (`adds`, `watches`, `sees`) that returns a `Verdict` (`Accepted`, `Rejected(reasons)`, `Denied`, `Hidden`, or `Unavailable` when the page offered no way to try). Make one user act and *another*, already watching, see; the domain driver reads the same states, with the same keys, as the regions show. Wrap checks on other people's screens in `eventually { }`. The test kit is the `testing` module.
+
+- **Contracts are interfaces.** A scenario is a `@Test` default method, and the one abstract member is `val driver`. Write one contract for each area of the app, and an app contract that extends them all, so a test class runs everything by implementing one interface and naming its driver.
+- **Contracts and driver interfaces go in `testFixtures`.** The drivers, and the tests that implement the contracts, stay in `test`.
+- **A missed publish is a missing scenario.** Topics are named by hand in `Changes`, and the contract proves them. Say what everyone else sees after each change, and the tests say which topics an operation forgot.
+- **An app's contract runs on one node.** Changes reaching viewers on other nodes, and a node dying with its viewers, are Fanbelt's job, and Fanbelt's own tests prove them. Use `InMemoryCluster` only for something your app adds across nodes.
+
+## Domain driver: `TestTenant`
+
+One tenant, `acme`, on a deterministic `TestRuntime`, in memory unless the last argument builds storage from its runtime, as `AppInfra`'s does (`TestTenant { runtime -> storage }`); build features from `tenant.runtime`.
+
+Here, a box office test opens a theatre with one show. Bob watches the show, ann reserves a seat, and then bob tries to reserve the same seat. `Theatres` is the app's tenancy, and `BoxOfficeFeature` has a `bookings` state, a `watching` presence, a `watch` visit and a `reserve` operation:
+
+
+
+
+
+```kotlin
+class BoxOfficeTest {
+    private val runtime = TestRuntime()
+    private val tenant = TestTenant(runtime)
+    private val boxOffice = BoxOfficeFeature(runtime.random)
+    private val theatres = Theatres(boxOffice)
+
+    private val ann = Actor.Fan(FanId.of(UUID.randomUUID()))
+    private val bob = Actor.Fan(FanId.of(UUID.randomUUID()))
+
+    @Test
+    fun `a seat goes to the first fan who reserves it, and everyone watching sees it go`() = with(tenant) {
+        given(theatres.open, Actor.System, Opening(listOf("Midnight Owls")))
+        val show = read(boxOffice.shows).single().id
+        val a1 = ShowSeat(show, SeatRef.of("A1"))
+
+        val watching = open(boxOffice.watch, bob, show)
+        assertThat(read(boxOffice.watching, show).keys, equalTo(setOf(bob.id)))
+        assertThat(read(boxOffice.bookings, show), equalTo(emptyList()))
+
+        assertThat(execute(boxOffice.reserve, ann, a1), equalTo(Verdict.Accepted))
+        assertThat(execute(boxOffice.reserve, bob, a1), equalTo(Verdict.Rejected(setOf("Someone just took A1"))))
+        assertThat(read(boxOffice.bookings, show).map { it.fan }, equalTo(listOf(ann.id)))
+
+        watching.close()
+    }
+}
+```
+
+
+
+
+- **The tenant doesn't exist until a step creates it,** and a step before then is `Hidden`, as in the app. Arrange with `given(theatres.open, Actor.System, opening)`, which returns the new `Tenant` and fails the test if refused, or `given(PlainTenancy.create)` for an empty tenant. `create(creation, actor, input)` and `delete(deletion, actor)` return a `Verdict`, to test the app's own creations and deletions. Build the runtime first, then the features and the tenancy from it: `TestTenant(runtime)`.
+- **Steps run in the tenant,** with the operation or state as the first argument: `tenant.execute(boxOffice.reserve, actor, seat)` returns a `Verdict`; `read(bookings, show)`, `join(watching, actor, show)` and `carry(looking, actor, key, value)` (no key: `read(state)`, `join(presence, actor)`, `carry(presence, actor, value)`). For several steps, use `with(tenant) { … }`.
+- **Arrange with `given(operation, actor, input)`:** it returns the operation's result, and fails the test if it is refused. `tables { … }` reads the tenant's rows no state shows, `tick(duration)` moves the clock and `settle()` runs what's pending.
+- The `TestRuntime` you give it records events in `runtime.events`, so a test can check a failure path.
+- **Attached to an app:** build the infra, give it to `App`, and attach the tenant to it, so the test acts and reads in the app it drives over HTTP: `val infra = AppInfra(runtime)`, `App(runtime) { infra }.apply { start() }`, then create the tenant through the app's tenancy on that infra, and attach to it: `TestTenant(infra, TenantId.of("acme"))`. The app's runtime needs a `TestScheduler`, which the tenant runs as it settles. The node starts and closes the infra.
+- `tenant.runs(orders.charge)` runs those jobs on the tenant's node (here, the payment job from [Jobs](/ecosystem/aether/reference/fanbelt/jobs/)): a named job has run by the time `execute` returns, and its retries run as `tick` moves the clock. Build the features from the tenant first, so they can be given to it.
+- **Missed publishes fail the step that missed them.** After each `execute`, `given`, `join`, `carry`, `tick` and `settle`, and before each `read`, every state the test has read is read again, and one that changed without its topics being published fails the step. It only checks states the test has read, so read what a page would show before acting. A visit opens as a page's would on connecting (`val visit = tenant.open(boxOffice.watch, bob, show)`), settling after arriving and again when it's closed.
+
+## UI driver: `browser`
+
+`browser(app, scheduler, cookie)` is a headless Datastar browser over the real `App(TestRuntime(scheduler))`, one per user. `verdictAt(errorSelector)` reads the last action's result, and `close()` closes the tab.
+
+- **Gotcha:** a control the page hides is `Unavailable` in a UI driver, so assert refusals with `refusedAs(Denied)` or `refusedAs(Hidden)`. The domain driver never answers `Unavailable`, so it proves the exact refusal: rules are the security boundary, not the page.
+
+## Real browser: `Http4kBrowser`
+
+`Http4kBrowser(chromium, uri)` comes from `http4k-testing-playwright`. `browser.newPage(cookie)` gives each user a page in a context of its own; close the `Playwright` when done; `page.verdictAt`, `page.navigates` and `page.posting` mirror the emulator.
+
+## Several nodes
+
+`InMemoryCluster` runs several nodes in one test. Build each app with `App(cluster.runtime, cluster.node())`. Its nodes share one storage, in memory unless the last argument builds it from the cluster's runtime (`InMemoryCluster { runtime -> storage }`). `node.dies()` kills one.
+
+## Fakes
+
+Pass fakes for external services to `App`, so the UI driver stays deterministic. A `TestRuntime`'s outbound HTTP answers `501 Not Implemented` until you give it one: `TestRuntime(http = fakePaymentProvider)`.
+
+## Marbles
+
+Pass `MarbleEvents()` as the app's events, and it draws each test's steps (operations, topics, re-reads, patches) one lane each, as text and HTML in `build/reports/marbles`: how a change spread, for when a test fails or a page redraws more than it should. A `○` is a read that found nothing new. See [Recipe: marble traces](/howto/observe_a_fanbelt_app/#marble-traces).
+
