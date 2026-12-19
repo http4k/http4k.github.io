@@ -1,0 +1,22 @@
+# http4k Pro
+
+
+**http4k Pro** is a set of commercially licensed modules that add security, observability, AI tooling and
+developer productivity features to http4k, for teams in regulated, high-volume environments.
+
+Every Pro module is built on the same functional foundation as the open-source core and held to the same
+testing standards. They add enterprise-focused features, not a different way of working - so adopting one is
+just another dependency, with the same in-memory testability you already rely on. Browse the modules in the
+sidebar, or see [licensing and pricing on the Pro page](/pro/).
+
+Pro modules are free for personal use, non-profits and qualifying small businesses. They can be licensed
+standalone under the [http4k Commercial License](/commercial-license/), or come bundled as part of the
+[http4k Enterprise Edition](/enterprise/).
+
+<div class="callout-orange">
+    <span class="callout-orange__lead">Looking for supply-chain verification?</span>
+    <span><a href="https://verify.http4k.org">http4k Verify</a> checks the signatures, SBOMs, CBOMs and SLSA
+    provenance of your http4k artifacts before your code compiles. It comes with the
+    <a href="/enterprise/">http4k Enterprise</a> subscription.</span>
+</div>
+
